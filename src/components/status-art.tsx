@@ -1,14 +1,6 @@
 import { useId } from "react";
 import type { Severity, State } from "@/lib/regions";
 
-const labels = {
-  operando: "Antena com ondas de sinal contínuas",
-  incidente: "Triângulo de alerta com falhas de transmissão",
-  manutencao_agendada: "Relógio marcado por uma contagem regressiva",
-  em_manutencao: "Engrenagem sobre faixas de obras",
-  sem_dados: "Transmissão interrompida por estática",
-};
-
 function Fracture({ severity }: { severity: Severity | null }) {
   const shift = severity === "critical" ? 13 : severity === "warning" ? 6 : 1;
   return (
@@ -59,6 +51,7 @@ function Illustration({ state, severity }: ArtProps) {
           <path d="M33 68h39M48 81h14m-40 34h48" strokeWidth="3" />
         </g>
       );
+    case "manutencao":
     case "em_manutencao":
       return (
         <g fill="currentColor" transform="translate(124 84)">
@@ -74,6 +67,7 @@ function Illustration({ state, severity }: ArtProps) {
           ))}
         </g>
       );
+    case "dados_parciais":
     case "sem_dados":
       return (
         <g stroke="currentColor">
@@ -96,7 +90,7 @@ type ArtProps = { state: State; severity: Severity | null };
 export function StatusArt(props: ArtProps) {
   const id = useId();
   return (
-    <svg viewBox="0 0 248 170" role="img" aria-label={labels[props.state]} className="status-art">
+    <svg viewBox="0 0 248 170" aria-hidden="true" className="status-art">
       <pattern id={id} width="5" height="5" patternUnits="userSpaceOnUse">
         <circle cx="2" cy="2" r=".85" fill="currentColor" />
       </pattern>

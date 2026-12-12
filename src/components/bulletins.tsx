@@ -1,5 +1,7 @@
 import { severities, states } from "@/lib/regions";
-import type { RegionStatus, StatusItem, StatusUpdate } from "@/lib/status";
+import type { PanelRegion } from "@/lib/panel";
+import { latestUpdate, updateDate } from "@/lib/updates";
+import type { StatusItem, StatusUpdate } from "@/lib/status";
 import { Icon } from "./icons";
 
 const platforms: Record<string, string> = {
@@ -12,17 +14,20 @@ const platforms: Record<string, string> = {
   ios: "iOS",
 };
 
-export function Badge({ region, compact = false }: { region: RegionStatus; compact?: boolean }) {
+export function Badge({ region, compact = false }: { region: PanelRegion; compact?: boolean }) {
   const { state, severity } = region;
   const icon = {
     operando: "check",
     incidente: "alert",
     sem_dados: "close",
+    dados_parciais: "alert",
+    manutencao: "tool",
     em_manutencao: "tool",
     manutencao_agendada: "clock",
   } as const;
   return (
     <span className={`badge ${compact ? "compact" : ""}`} data-tone={severity ?? state}>
+      {region.stale && <span className="previous">Anterior</span>}
       <Icon name={icon[state]} size={compact ? 15 : 17} />
       {severity ? (
         <>
@@ -74,55 +79,98 @@ function Platforms({ values }: { values: string[] }) {
   );
 }
 
-function Message({ update }: { update: StatusUpdate }) {
-  const english = update.message.locale === "en_US";
+function Message({ update, time }: { update: StatusUpdate; time?: string | null }) {
+  if (!update.message) return <p className="message">Texto indisponível em português e inglês.</p>;
+  const { text, locale } = update.message;
+  const english = locale === "en_US";
+  const index = time ? text.lastIndexOf(time) : -1;
   return (
     <>
       <p lang={english ? "en" : undefined} className="message">
-        {update.message.text}
+        {time && index !== -1 ? (
+          <>
+            {text.slice(0, index)}
+            <strong>{time}</strong>
+            {text.slice(index + time.length)}
+          </>
+        ) : (
+          text
+        )}
       </p>
       {english && <English />}
     </>
   );
 }
 
-function ItemTitle({ item }: { item: StatusItem }) {
+function ItemTitle({ item, heading: Heading = "h3" }: { item: StatusItem; heading?: "h3" | "h4" }) {
   const english = item.title?.locale === "en_US";
   return (
     <div className="item-title">
-      <strong lang={english ? "en" : undefined}>{item.title?.text ?? "Título não informado"}</strong>
+      <Heading lang={english ? "en" : undefined}>{item.title?.text ?? "Título não informado"}</Heading>
       {english && <English />}
     </div>
   );
 }
 
-function Forecast() {
+function Forecast({ item }: { item: StatusItem }) {
+  const last = latestUpdate(item.updates);
+  let text = "Sem previsão confirmada · nenhum horário de volta identificado no último comunicado";
+  if (!item.updates.length) text = "Nenhuma atualização disponível para consulta";
+  else if (!last) text = "Não foi possível identificar a atualização mais recente";
+  else if (!last.message) return null;
+  else if (!updateDate(last)) text = "Data do comunicado indisponível";
   return (
     <p className="forecast">
-      <Icon name="clock" size={16} />A Riot não informou previsão de volta
+      <Icon name="clock" size={16} />
+      {text}
     </p>
   );
 }
 
-export function Summary({ region, zone }: { region: RegionStatus; zone: string }) {
+export function Summary({ region, zone }: { region: PanelRegion; zone: string }) {
   const item = region.active[0];
   if (!item) return <Empty region={region} />;
-  const last = item.updates.at(-1);
+  const last = latestUpdate(item.updates);
   return (
     <div className="summary-text">
+      {region.state === "dados_parciais" && (
+        <p className="bulletin-meta">
+          <span>{itemLabel(item)}</span>
+        </p>
+      )}
       <div className="summary-heading">
         <ItemTitle item={item} />
-        {last && <LocalTime date={last.createdAt ?? last.updatedAt} zone={zone} />}
+        {last && <LocalTime date={updateDate(last)} zone={zone} />}
       </div>
-      {item.returnNoticeId && <b className="return-title">Previsão publicada pela Riot</b>}
-      {last && <Message update={last} />}
-      {item.returnNoticeId === null && <Forecast />}
+      {last && <Message update={last} time={region.stale ? null : item.returnTime} />}
+      {!region.stale && !item.returnTime && <Forecast item={item} />}
       <Platforms values={item.platforms} />
     </div>
   );
 }
 
-function Empty({ region }: { region: RegionStatus }) {
+export function DataNotice({ region, zone }: { region: PanelRegion; zone: string }) {
+  if (region.stale)
+    return (
+      <p className="data-notice">
+        Falha ao atualizar. Mostrando dados anteriores
+        {region.fetchedAt && (
+          <>
+            {" "}
+            de <LocalTime date={region.fetchedAt} zone={zone} />
+          </>
+        )}
+        .
+      </p>
+    );
+  if (region.state === "dados_parciais")
+    return <p className="data-notice">Parte dos dados da região não pôde ser lida.</p>;
+  return null;
+}
+
+function Empty({ region }: { region: PanelRegion }) {
+  if (region.stale || region.state === "dados_parciais")
+    return <p>Não foi possível confirmar os comunicados em aberto.</p>;
   return region.state === "operando" ? (
     <p>Nenhum incidente ou manutenção em aberto nesta região.</p>
   ) : (
@@ -131,6 +179,7 @@ function Empty({ region }: { region: RegionStatus }) {
 }
 
 function itemLabel(item: StatusItem) {
+  if (item.kind === "incident" && !item.severity) return "Incidente / Gravidade desconhecida";
   if (item.severity) return `Incidente / ${severities[item.severity]}`;
   switch (item.maintenanceStatus) {
     case "in_progress":
@@ -140,13 +189,29 @@ function itemLabel(item: StatusItem) {
     case "complete":
       return "Manutenção concluída";
     default:
-      return "Manutenção";
+      return "Manutenção / Status desconhecido";
   }
 }
 
-function Bulletin({ item, history, zone }: { item: StatusItem; history: boolean; zone: string }) {
+function Bulletin({
+  item,
+  history,
+  stale,
+  zone,
+  heading,
+}: {
+  item: StatusItem;
+  history: boolean;
+  stale?: boolean;
+  zone: string;
+  heading: "h3" | "h4";
+}) {
+  const current = !history && !stale;
   return (
-    <article className="bulletin" data-tone={item.severity ?? "em_manutencao"}>
+    <article
+      className="bulletin"
+      data-tone={item.severity ?? (item.kind === "incident" ? "incidente" : "em_manutencao")}
+    >
       <div className="bulletin-meta">
         <span>{itemLabel(item)}</span>
         {item.createdAt && (
@@ -155,22 +220,24 @@ function Bulletin({ item, history, zone }: { item: StatusItem; history: boolean;
           </span>
         )}
       </div>
-      <ItemTitle item={item} />
+      <ItemTitle item={item} heading={heading} />
       <Platforms values={item.platforms} />
-      <ol className="timeline" aria-label="Atualizações em ordem cronológica">
-        {item.updates.map((update) => (
-          <li key={update.id}>
+      <ol className="timeline" aria-label="Atualizações">
+        {item.updates.map((update, i) => (
+          <li key={update.id + "-" + i}>
             <div className="update-date">
-              <LocalTime date={update.createdAt ?? update.updatedAt} zone={zone} />
+              <LocalTime date={updateDate(update)} zone={zone} />
               {update.author && <span>{update.author}</span>}
             </div>
-            {!history && update.id === item.returnNoticeId && <b>Previsão publicada pela Riot</b>}
-            <Message update={update} />
+            <Message
+              update={update}
+              time={current && i === item.updates.length - 1 ? item.returnTime : null}
+            />
           </li>
         ))}
       </ol>
-      {!item.updates.length && <p>Nenhuma atualização publicada.</p>}
-      {!history && item.returnNoticeId === null && <Forecast />}
+      {!current && !item.updates.length && <p>Nenhuma atualização disponível para consulta.</p>}
+      {current && !item.returnTime && <Forecast item={item} />}
       {history && item.maintenanceStatus !== "complete" && item.archiveAt && (
         <p>
           Arquivado em <LocalTime date={item.archiveAt} zone={zone} />
@@ -185,32 +252,41 @@ export function Bulletins({
   zone,
   detail,
 }: {
-  region: RegionStatus;
+  region: PanelRegion;
   zone: string;
   detail?: boolean;
 }) {
   const Heading = detail ? "h2" : "h3";
+  const heading = detail ? "h3" : "h4";
   return (
     <div className="bulletins">
       <Heading>
-        Comunicados ativos <span>/ {region.active.length}</span>
+        {region.stale ? "Comunicados anteriores" : "Comunicados ativos"}{" "}
+        <span>/ {region.active.length}</span>
       </Heading>
       {!region.active.length && <Empty region={region} />}
       {region.active.map((item) => (
-        <Bulletin key={item.kind + item.id} item={item} history={false} zone={zone} />
+        <Bulletin
+          key={item.kind + item.id}
+          item={item}
+          history={false}
+          zone={zone}
+          heading={heading}
+          stale={region.stale}
+        />
       ))}
       <Heading>
         Histórico recente <span>/ {region.history.length}</span>
       </Heading>
       {!region.history.length && (
         <p>
-          {region.state === "sem_dados"
+          {region.stale || !region.fetchedAt
             ? "Histórico indisponível."
             : "Nenhum comunicado arquivado pela Riot."}
         </p>
       )}
       {region.history.map((item) => (
-        <Bulletin key={item.kind + item.id} item={item} history zone={zone} />
+        <Bulletin key={item.kind + item.id} item={item} history zone={zone} heading={heading} />
       ))}
       <p className="zone">Fuso horário · {zone.replaceAll("_", " ")}</p>
     </div>

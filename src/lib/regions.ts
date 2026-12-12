@@ -17,7 +17,9 @@ export const states = {
   operando: "Operando",
   em_manutencao: "Em manutenção",
   manutencao_agendada: "Manutenção agendada",
+  manutencao: "Manutenção",
   incidente: "Incidente",
+  dados_parciais: "Dados parciais",
   sem_dados: "Sem dados",
 };
 export const severities = {

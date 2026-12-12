@@ -1,4 +1,4 @@
-import { cacheLife } from "next/cache";
+import { latestUpdate, returnTime, updateDate } from "./updates";
 import { regionIds, regions, type RegionId, type Severity, type State } from "./regions";
 
 type RecordValue = Record<string, unknown>;
@@ -8,7 +8,7 @@ export type StatusUpdate = {
   createdAt: string | null;
   updatedAt: string | null;
   author: string | null;
-  message: LocalizedText;
+  message: LocalizedText | null;
 };
 export type StatusItem = {
   id: string;
@@ -22,6 +22,7 @@ export type StatusItem = {
   platforms: string[];
   updates: StatusUpdate[];
   returnNoticeId: string | null;
+  returnTime: string | null;
 };
 export type RegionStatus = {
   id: RegionId;
@@ -30,7 +31,7 @@ export type RegionStatus = {
   severity: Severity | null;
   active: StatusItem[];
   history: StatusItem[];
-  fetchedAt: string;
+  fetchedAt: string | null;
 };
 
 function isRecord(value: unknown): value is RecordValue {
@@ -46,7 +47,12 @@ function identifier(value: unknown, fallback: string) {
   return typeof value === "number" ? String(value) : (string(value) ?? fallback);
 }
 function date(value: unknown) {
-  const time = Date.parse(string(value) ?? "");
+  const text = string(value);
+  const iso = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
+  if (!text || !iso.test(text)) return null;
+  const day = new Date(text.slice(0, 10));
+  if (!Number.isFinite(day.getTime()) || !day.toISOString().startsWith(text.slice(0, 10))) return null;
+  const time = Date.parse(text);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
@@ -59,13 +65,17 @@ function fold(text: string) {
 }
 
 function placeholder(text: string) {
-  const value = fold(text);
+  const value = fold(text).replace(/[.!…]+$/, "");
   return (
-    /indisponibilidade de traducao|traducao.{0,42}?(indisponivel|nao (esta )?disponivel|pendente)/.test(
+    /^(?:indisponibilidade de traducao|(?:a )?traducao(?: desta mensagem)? (?:indisponivel|nao (?:esta )?disponivel|pendente))$/.test(
       value,
     ) ||
-    /(aguardando|pendente de|em espera de|nao ha) traducao|nao (foi )?traduzid[oa]/.test(value) ||
-    /translation (unavailable|not available|pending)|awaiting translation|not yet translated/.test(value)
+    /^(?:(?:mensagem )?(?:aguardando|pendente de|em espera de|nao ha) traducao|(?:mensagem )?nao (?:foi )?traduzid[oa])$/.test(
+      value,
+    ) ||
+    /^(?:translation (?:unavailable|not available|pending)|(?:message )?(?:awaiting translation|not yet translated))$/.test(
+      value,
+    )
   );
 }
 
@@ -82,10 +92,14 @@ function localize(value: unknown): LocalizedText | null {
 
 function readUpdates(value: unknown): StatusUpdate[] {
   const updates: StatusUpdate[] = [];
-  for (const [i, raw] of records(value).entries()) {
+  if (!Array.isArray(value)) return updates;
+  for (const [i, entry] of value.entries()) {
+    const raw = isRecord(entry) ? entry : {};
     if (raw.publish === false) continue;
-    const message = localize(raw.translations);
-    if (!message) continue;
+    // Keep unreadable publications in the chronology. Never fall back to
+    // a previous update just because the latest translation is unavailable.
+    const message =
+      raw.publish === undefined || raw.publish === true ? localize(raw.translations) : null;
     updates.push({
       id: identifier(raw.id, `update-${i}`),
       createdAt: date(raw.created_at),
@@ -94,48 +108,17 @@ function readUpdates(value: unknown): StatusUpdate[] {
       message,
     });
   }
-  const time = (u: StatusUpdate) => u.createdAt ?? u.updatedAt ?? "";
-  return updates.sort((a, b) => time(a).localeCompare(time(b)));
-}
-
-// Only point to the original dated bulletin. Never infer a return from
-// archive_at, a scheduled start, a duration or the publication timestamp.
-function returnNotice(updates: StatusUpdate[]) {
-  const last = updates.at(-1);
-  if (!last || !(last.createdAt || last.updatedAt)) return null;
-  const returnTerm =
-    /\b(?:volt(?:a|ar|ara|arao)|retorn\w*|restabelec\w*|normaliz\w*|termin(?:o|a|ar|ara)|conclu\w*|fim|encerr\w*|disponiveis novamente|restor\w*|back (?:up|online)|return\w*|end(?:s|ing)?|complet\w*|eta)\b/;
-  const clock = /\b(?:[01]?\d|2[0-3])(?:[:h][0-5]\d|h|\s?[ap]m)\b/;
-  const explicit = last.message.text
-    .split(/[.!?\n]/)
-    .map(fold)
-    .some((sentence) => {
-      if (/sem previsao|nao (ha|temos)|no eta|proxima atualizacao|next update/.test(sentence))
-        return false;
-      if (/manutencao|maintenance/.test(sentence) && /das .+ as |from .+ (?:to|until) /.test(sentence)) {
-        return sentence.split(clock).length >= 3;
-      }
-      const term = returnTerm.exec(sentence);
-      if (!term) return false;
-      const phrase = sentence.slice(term.index, term.index + 80);
-      return !/\b(?:em|in|within|daqui a) (?:cerca de )?\d+h/.test(phrase) && clock.test(phrase);
-    });
-  return explicit ? last.id : null;
+  return updates.sort((a, b) => (updateDate(a) ?? "").localeCompare(updateDate(b) ?? ""));
 }
 
 function readItem(raw: RecordValue, kind: StatusItem["kind"], index: number): StatusItem {
-  const severity = raw.incident_severity;
-  const status = raw.maintenance_status;
+  const severity = kind === "incident" ? raw.incident_severity : null;
+  const status = kind === "maintenance" ? raw.maintenance_status : null;
   const updates = readUpdates(raw.updates);
   return {
     id: identifier(raw.id, `${kind}-${index}`),
     kind,
-    severity:
-      kind === "maintenance"
-        ? null
-        : severity === "critical" || severity === "warning"
-          ? severity
-          : "info",
+    severity: severity === "critical" || severity === "warning" || severity === "info" ? severity : null,
     maintenanceStatus:
       status === "scheduled" || status === "in_progress" || status === "complete" ? status : null,
     createdAt: date(raw.created_at),
@@ -146,7 +129,8 @@ function readItem(raw: RecordValue, kind: StatusItem["kind"], index: number): St
       ? [...new Set(raw.platforms.map(string).filter((s): s is string => !!s))]
       : [],
     updates,
-    returnNoticeId: returnNotice(updates),
+    returnNoticeId: null,
+    returnTime: null,
   };
 }
 
@@ -158,35 +142,34 @@ function priority(item: StatusItem) {
   return item.kind === "incident" ? 1 : 0;
 }
 
-function unavailable(id: RegionId, now: Date): RegionStatus {
+function unavailable(id: RegionId): RegionStatus {
   return {
     id,
     name: regions[id],
     state: "sem_dados",
-    fetchedAt: now.toISOString(),
+    fetchedAt: null,
     severity: null,
     active: [],
     history: [],
   };
 }
 
-export function parseRegion(id: RegionId, data: unknown, now = new Date()): RegionStatus {
-  const region = unavailable(id, now);
-  if (
-    !isRecord(data) ||
-    (data.id != null && string(data.id)?.toLowerCase() !== id) ||
-    (!Array.isArray(data.maintenances) && !Array.isArray(data.incidents))
-  )
-    return region;
+function readList(value: unknown, kind: StatusItem["kind"]) {
+  const statusKey = kind === "incident" ? "incident_severity" : "maintenance_status";
+  const keys = ["id", "titles", "updates", "created_at", "archive_at", statusKey];
+  const items = records(value)
+    .filter((record) => keys.some((key) => key in record))
+    .map((record, i) => readItem(record, kind, i));
+  return { items, malformed: !Array.isArray(value) || items.length !== value.length };
+}
 
-  const items = [
-    ...records(data.maintenances).map((item, i) => readItem(item, "maintenance", i)),
-    ...records(data.incidents).map((item, i) => readItem(item, "incident", i)),
-  ];
-  // A malformed list is not evidence that the region is operating.
-  const malformed = [data.maintenances, data.incidents].some(
-    (list) => list != null && (!Array.isArray(list) || !list.every(isRecord)),
-  );
+export function parseRegion(id: RegionId, data: unknown, now = new Date()): RegionStatus {
+  const region = unavailable(id);
+  if (!isRecord(data) || (data.id != null && string(data.id)?.toLowerCase() !== id)) return region;
+
+  const maintenances = readList(data.maintenances, "maintenance");
+  const incidents = readList(data.incidents, "incident");
+  const items = [...maintenances.items, ...incidents.items];
   for (const item of items) {
     if (
       item.maintenanceStatus === "complete" ||
@@ -194,6 +177,9 @@ export function parseRegion(id: RegionId, data: unknown, now = new Date()): Regi
     ) {
       region.history.push(item);
     } else {
+      const last = latestUpdate(item.updates);
+      item.returnTime = returnTime(last);
+      if (last && item.returnTime) item.returnNoticeId = last.id;
       region.active.push(item);
     }
   }
@@ -201,14 +187,20 @@ export function parseRegion(id: RegionId, data: unknown, now = new Date()): Regi
   region.active.sort((a, b) => priority(b) - priority(a) || latest(b).localeCompare(latest(a)));
   region.history.sort((a, b) => (b.archiveAt ?? latest(b)).localeCompare(a.archiveAt ?? latest(a)));
 
+  if (maintenances.malformed || incidents.malformed) {
+    if (items.length) region.state = "dados_parciais";
+    return region;
+  }
+
+  region.fetchedAt = now.toISOString();
   const main = region.active[0];
-  if (!main) region.state = malformed ? "sem_dados" : "operando";
+  if (!main) region.state = "operando";
   else if (main.maintenanceStatus === "in_progress") region.state = "em_manutencao";
   else if (main.maintenanceStatus === "scheduled") region.state = "manutencao_agendada";
   else if (main.kind === "incident") {
     region.state = "incidente";
     region.severity = main.severity;
-  }
+  } else region.state = "manutencao";
   return region;
 }
 
@@ -216,20 +208,43 @@ export async function fetchRegion(id: RegionId): Promise<RegionStatus> {
   try {
     const response = await fetch(
       `https://valorant.secure.dyn.riotcdn.net/channels/public/x/status/${id}.json`,
-      { signal: AbortSignal.timeout(5000) },
+      { cache: "no-store", signal: AbortSignal.timeout(5000) },
     );
     if (response.ok) return parseRegion(id, await response.json());
   } catch {
     // Isolate timeouts, transport failures and malformed JSON to one region.
   }
-  return unavailable(id, new Date());
+  return unavailable(id);
 }
 
+// Next bundles the pages and the API separately. Share these six public
+// entries within one server process, including requests still in flight.
+type RegionCache = {
+  cache: Map<RegionId, RegionStatus>;
+  pending: Map<RegionId, Promise<RegionStatus>>;
+};
+const server = globalThis as typeof globalThis & { valorantStatus?: RegionCache };
+
 export async function getRegion(id: RegionId) {
-  "use cache";
-  // Keep the timestamp in the same cache entry as the response it measures.
-  cacheLife({ stale: 0, revalidate: 59, expire: 60 });
-  return fetchRegion(id);
+  const { cache, pending } = (server.valorantStatus ??= { cache: new Map(), pending: new Map() });
+  const cached = cache.get(id);
+  if (cached?.fetchedAt) {
+    const age = Date.now() - Date.parse(cached.fetchedAt);
+    if (age >= 0 && age < 60_000) return cached;
+    cache.delete(id);
+  }
+  const request = pending.get(id);
+  if (request) return request;
+
+  const result = fetchRegion(id);
+  pending.set(id, result);
+  try {
+    const region = await result;
+    if (region.fetchedAt) cache.set(id, region);
+    return region;
+  } finally {
+    pending.delete(id);
+  }
 }
 
 export async function getStatus() {

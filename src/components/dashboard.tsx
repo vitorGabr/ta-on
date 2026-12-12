@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { regionIds, regions, severities, states, type RegionId } from "@/lib/regions";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { readPanel, refreshPanel, type Panel, type PanelRegion } from "@/lib/panel";
+import { regions, type RegionId } from "@/lib/regions";
 import type { RegionStatus } from "@/lib/status";
 import { Header, Hero } from "./branding";
-import { Badge, Bulletins, Summary } from "./bulletins";
+import { Badge, Bulletins, DataNotice, Summary } from "./bulletins";
 import { Icon, RegionMark } from "./icons";
 import { StatusArt } from "./status-art";
 
@@ -28,11 +29,12 @@ function Spotlight({
   zone,
   detail = false,
 }: {
-  region: RegionStatus;
+  region: PanelRegion;
   zone: string;
   detail?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const updatesId = useId();
   const Heading = detail ? "h1" : "h2";
   return (
     <section
@@ -50,6 +52,7 @@ function Spotlight({
         </div>
         <StatusArt state={region.state} severity={region.severity} />
       </div>
+      <DataNotice region={region} zone={zone} />
       {detail ? (
         <Bulletins region={region} zone={zone} detail />
       ) : (
@@ -61,13 +64,13 @@ function Spotlight({
               type="button"
               className="expand"
               aria-expanded={expanded}
-              aria-controls="br-updates"
+              aria-controls={updatesId}
               onClick={() => setExpanded(!expanded)}
             >
               Atualizações <Icon name="down" size={16} />
             </button>
           </div>
-          <div id="br-updates" hidden={!expanded}>
+          <div id={updatesId} hidden={!expanded}>
             {expanded && <Bulletins region={region} zone={zone} />}
           </div>
         </>
@@ -76,7 +79,7 @@ function Spotlight({
   );
 }
 
-function RegionList({ entries, zone }: { entries: RegionStatus[]; zone: string }) {
+function RegionList({ entries, zone }: { entries: PanelRegion[]; zone: string }) {
   return (
     <section className="regions" aria-labelledby="regions-heading">
       <div className="section-title">
@@ -101,6 +104,7 @@ function RegionList({ entries, zone }: { entries: RegionStatus[]; zone: string }
               <Badge region={region} />
               <StatusArt state={region.state} severity={region.severity} />
             </div>
+            <DataNotice region={region} zone={zone} />
             <Bulletins region={region} zone={zone} />
             <RegionLink id={region.id} />
           </div>
@@ -111,40 +115,49 @@ function RegionList({ entries, zone }: { entries: RegionStatus[]; zone: string }
 }
 
 export function Dashboard({ initial, servedAt, selected }: Props) {
-  const [data, setData] = useState(initial);
+  const [panel, setPanel] = useState<Panel>({
+    data: initial,
+    offline: false,
+    announcement: "",
+    feedback: "",
+  });
+  const { data, offline, announcement, feedback } = panel;
   const [now, setNow] = useState(servedAt);
   const [zone, setZone] = useState("America/Sao_Paulo");
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState(false);
-  const [confirmation, setConfirmation] = useState(false);
   const busy = useRef(false);
 
-  const refresh = useCallback(async (manual = false) => {
-    if (busy.current) return;
-    busy.current = true;
-    setRefreshing(true);
-    try {
-      const response = await fetch("/api/status", { signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error();
-      const next: RegionStatus[] = await response.json();
-      if (!regionIds.every((id, i) => next[i]?.id === id)) throw new Error();
-      setData(next);
-      setError(false);
-      if (manual) setConfirmation(true);
-    } catch {
-      setError(true);
-    } finally {
+  const refresh = useCallback(
+    async (manual = false) => {
+      if (busy.current) return;
+      busy.current = true;
+      setRefreshing(true);
+      if (manual) setPanel((prev) => ({ ...prev, announcement: "", feedback: "" }));
+      let result: RegionStatus[] | null = null;
+      try {
+        const response = await fetch("/api/status", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        if (response.ok) result = readPanel(await response.json());
+      } catch {
+        // Keep the previous snapshot on timeout, network or decoding errors.
+      }
+      setPanel((prev) => refreshPanel(prev, result, manual, selected ?? "br"));
       setNow(Date.now());
       setRefreshing(false);
       busy.current = false;
-    }
-  }, []);
+    },
+    [selected],
+  );
 
   useEffect(() => {
-    if (!confirmation) return;
-    const timeout = window.setTimeout(() => setConfirmation(false), 1800);
+    if (!feedback) return;
+    const timeout = window.setTimeout(() => {
+      setPanel((prev) => ({ ...prev, feedback: "" }));
+    }, 2400);
     return () => window.clearTimeout(timeout);
-  }, [confirmation]);
+  }, [feedback]);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 10000);
@@ -168,31 +181,39 @@ export function Dashboard({ initial, servedAt, selected }: Props) {
   }, [refresh]);
 
   const focus = data.find((r) => r.id === selected) ?? data[0];
-  const lastFetch = new Date(focus.fetchedAt);
-  const age = Math.max(0, Math.floor((now - lastFetch.getTime()) / 60000));
-  const connected = !error && data.some((r) => r.state !== "sem_dados");
+  const lastFetch = focus.fetchedAt ? new Date(focus.fetchedAt) : null;
+  const age = lastFetch && Math.max(0, Math.floor((now - lastFetch.getTime()) / 60000));
+  const connected = !offline && data.every((r) => r.fetchedAt && !r.stale);
+  let connection = "Ao vivo";
+  if (offline) connection = "Sem conexão";
+  else if (focus.stale) connection = "Sem atualização";
+  else if (focus.state === "sem_dados") connection = "Sem dados";
+  else if (!connected) connection = "Dados parciais";
   return (
     <>
       <Header>
         <div className="sync">
-          <span className="live" data-connected={connected}>
-            {connected ? "Ao vivo" : "Sem conexão"}
-          </span>
-          <time
-            aria-live="polite"
-            dateTime={focus.fetchedAt}
-            title={lastFetch.toLocaleString("pt-BR", { timeZone: zone })}
-          >
-            {refreshing
-              ? "Consultando…"
-              : confirmation && !error
-                ? "Consulta concluída"
-                : `Atualizado há ${age} min`}
-          </time>
+          <div className="sync-info">
+            <span className="live" data-connected={connected}>
+              {connection}
+            </span>
+            {refreshing || feedback ? (
+              <span>{refreshing ? "Consultando…" : feedback}</span>
+            ) : (
+              lastFetch && (
+                <time
+                  dateTime={lastFetch.toISOString()}
+                  title={lastFetch.toLocaleString("pt-BR", { timeZone: zone })}
+                >
+                  {focus.stale ? "Consulta" : "Atualizado"} há {age} min
+                </time>
+              )
+            )}
+          </div>
           <button
             type="button"
             onClick={() => refresh(true)}
-            disabled={refreshing}
+            aria-disabled={refreshing}
             aria-label="Atualizar status"
             title="Atualizar status"
           >
@@ -203,18 +224,9 @@ export function Dashboard({ initial, servedAt, selected }: Props) {
       </Header>
       <main id="conteudo">
         {!selected && <Hero />}
-        <p className="sr-only" role="status" aria-live="polite">
-          {data
-            .map((r) =>
-              [r.name, states[r.state], r.severity && severities[r.severity]].filter(Boolean).join(", "),
-            )
-            .join(". ")}
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announcement}
         </p>
-        {error && (
-          <p role="alert" className="shell fetch-error">
-            Falha ao atualizar. Mostrando a última consulta disponível.
-          </p>
-        )}
         {selected && (
           <nav aria-label="Navegação da região" className="shell breadcrumb">
             <Link href="/">

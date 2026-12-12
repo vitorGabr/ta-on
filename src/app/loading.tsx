@@ -4,11 +4,13 @@ export default function Loading() {
   return (
     <>
       <Header />
-      <main id="conteudo" className="shell notice" role="status">
+      <main id="conteudo" className="shell notice">
         <div className="eyebrow">
           <span className="stripes" /> Tá On?
         </div>
-        <h1>Consultando a Riot…</h1>
+        <div role="status">
+          <h1>Consultando a Riot…</h1>
+        </div>
       </main>
     </>
   );

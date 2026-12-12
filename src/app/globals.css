@@ -34,7 +34,7 @@ body::after {
 }
 ::selection { background: #ffbd47; color: #111; }
 button, summary { cursor: pointer; }
-button:disabled { cursor: progress; }
+button[aria-disabled="true"] { cursor: progress; }
 svg { flex-shrink: 0; }
 :focus-visible { outline: 3px solid #005bb7; outline-offset: 4px; }
 .masthead :focus-visible, .spotlight :focus-visible { outline-color: #f7d959; }
@@ -57,7 +57,7 @@ h1, h2, h3, .row-name > span, .brand {
   line-height: 1.1;
 }
 .masthead { background: var(--ink); color: var(--paper); }
-.masthead .shell { height: 62px; }
+.masthead .shell { min-height: 62px; gap: 8px; }
 .brand, .sync, .sync button, .live, .eyebrow, .region-name, .section-title,
 .badge, .item-title, .platforms, .platforms li, .actions, .english, .action,
 .expand, .breadcrumb, .breadcrumb a, .forecast, .update-date, .row-poster {
@@ -72,11 +72,13 @@ h1, h2, h3, .row-name > span, .brand {
 .footer > div, .bulletins :is(h2,h3) span {
   font-family: var(--mono), monospace;
 }
-.sync { gap: 12px; font-size: 10px; color: #d6d4cb; }
+.sync { gap: 12px; font-size: 11px; color: #d6d4cb; }
+.sync-info { display: grid; justify-items: end; gap: 2px; text-align: right; }
 .live, .sync button { color: var(--paper); font-weight: 700; text-transform: uppercase; }
-.live { display: flex; font-size: 0; }
+.live { gap: 7px; }
 .live::before {
   content: "";
+  flex: none;
   width: 8px;
   height: 8px;
   border-radius: 50%;
@@ -85,6 +87,7 @@ h1, h2, h3, .row-name > span, .brand {
 }
 .live[data-connected="false"]::before { background: #ff634a; animation: none; }
 .sync button {
+  flex: none;
   border: 1px solid #85847c;
   width: 38px;
   justify-content: center;
@@ -95,7 +98,7 @@ h1, h2, h3, .row-name > span, .brand {
 }
 .sync button span { display: none; }
 .sync button:hover { background: var(--paper); color: var(--ink); }
-.sync button:disabled svg { animation: turn .8s linear infinite; }
+.sync button[aria-disabled="true"] svg { animation: turn .8s linear infinite; }
 
 /* Capa */
 .hero {
@@ -169,9 +172,9 @@ h1, h2, h3, .row-name > span, .brand {
 [data-tone="critical"] { --signal: #ff624a; }
 [data-tone="info"] { --signal: #8fd5f5; }
 [data-tone="operando"] { --signal: #a6e964; }
-[data-tone="em_manutencao"] { --signal: #ff9c42; }
+[data-tone="em_manutencao"], [data-tone="manutencao"] { --signal: #ff9c42; }
 [data-tone="manutencao_agendada"] { --signal: #f6d880; }
-[data-tone="sem_dados"] { --signal: #cdcac2; }
+[data-tone="sem_dados"], [data-tone="dados_parciais"], [data-tone="incidente"] { --signal: #cdcac2; }
 
 .panel {
   display: grid;
@@ -236,6 +239,8 @@ h1, h2, h3, .row-name > span, .brand {
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%);
 }
 .badge .slash { margin-inline: 2px; opacity: .6; }
+.badge:has(.previous) { flex-wrap: wrap; }
+.previous { flex-basis: 100%; font-size: .9em; }
 .badge.compact { padding: 5px 8px; font-size: 10px; gap: 5px; }
 .summary-text { padding-top: 19px; }
 .summary-heading {
@@ -250,7 +255,15 @@ h1, h2, h3, .row-name > span, .brand {
 .summary-text .forecast svg { color: var(--signal); }
 .spotlight-top + p { padding-block: 24px; }
 .item-title { gap: 3px 13px; flex-wrap: wrap; }
-.item-title strong { font-size: 22px; line-height: 1.2; letter-spacing: -.03em; }
+.item-title :is(h3,h4) {
+  font-family: var(--body), sans-serif;
+  text-transform: none;
+  font-weight: 700;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: -.03em;
+  overflow-wrap: anywhere;
+}
 .english { font-size: 12px; gap: 6px; color: var(--muted); }
 .spotlight :is(.english, .muted) { color: #c2c1b9; }
 .message { margin-top: 10px; line-height: 1.5; font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; }
@@ -327,8 +340,8 @@ h1, h2, h3, .row-name > span, .brand {
 
 /* Cronologia */
 .bulletins { padding-top: 25px; font-size: 15px; overflow-wrap: anywhere; }
-.bulletins :is(h2,h3) { font-size: 23px; margin-bottom: 15px; }
-.bulletins :is(h2,h3):not(:first-child) { margin-top: 32px; }
+.bulletins > :is(h2,h3) { font-size: 23px; margin-bottom: 15px; }
+.bulletins > :is(h2,h3):not(:first-child) { margin-top: 32px; }
 .bulletins :is(h2,h3) span { font-size: 14px; }
 .bulletin { border-block-start: 1px dashed var(--rule); padding-top: 18px; }
 .bulletin + .bulletin { margin-top: 26px; }
@@ -348,7 +361,7 @@ h1, h2, h3, .row-name > span, .brand {
   left: -5px;
 }
 .spotlight .timeline li::before { background: var(--signal); }
-.timeline b, .return-title { display: block; margin-top: 10px; }
+.message strong { text-decoration: underline; text-underline-offset: 3px; }
 .forecast { gap: 10px; font-size: 14px; font-weight: 600; }
 .zone { margin-top: 22px; color: var(--muted); }
 .spotlight .zone { color: #c2c1b9; }
@@ -364,7 +377,9 @@ h1, h2, h3, .row-name > span, .brand {
 .breadcrumb a:hover { text-decoration: underline; }
 .breadcrumb span { color: var(--muted); }
 .panel.detail { margin-top: 0; }
-.fetch-error { padding: 16px 0; font-weight: 700; }
+.data-notice { padding-top: 16px; font-weight: 700; }
+.spotlight-top + .data-notice { padding-bottom: 0; }
+.data-notice + p { margin-top: 12px; }
 .notice { padding-block: 15vh; }
 .notice h1 { font-size: clamp(39px, 8vw, 110px); margin-block: .28em; }
 .notice .action { margin-top: 20px; }
@@ -384,16 +399,16 @@ h1, h2, h3, .row-name > span, .brand {
   .region-name { gap: 6px; }
 }
 @media (max-width: 355px) {
-  .live, .region-mark { display: none; }
+  .region-mark { display: none; }
   .region-row summary { grid-template-columns: 1fr auto auto; }
   .eyebrow { font-size: 12px; }
   .hero h1 { font-size: 14vw; }
 }
 @media (min-width: 540px) {
   .sync { font-size: 12px; gap: 20px; }
-  .live { font-size: 12px; letter-spacing: .08em; }
-  .sync .live::before { margin-right: 10px; }
-  .sync time { border-left: 1px solid #64655e; padding-left: 20px; }
+  .sync-info { display: flex; align-items: center; gap: 20px; }
+  .live { gap: 10px; letter-spacing: .08em; }
+  .sync-info > :nth-child(2) { border-left: 1px solid #64655e; padding-left: 20px; }
   .hero .shell { height: clamp(232px, 33vw, 293px); }
   .hero-copy { padding: 0; height: 100%; justify-content: center; }
   .hero h1 { font-size: 8vw; }
@@ -412,11 +427,11 @@ h1, h2, h3, .row-name > span, .brand {
   .badge { padding: 8px 13px; font-size: 13px; gap: 8px; }
   .spotlight-top { min-height: 160px; }
   .spotlight-top .status-art { width: 45%; max-width: 228px; }
-  .item-title strong { font-size: 25px; }
+  .item-title :is(h3,h4) { font-size: 25px; }
   .actions { gap: 28px; }
 }
 @media (min-width: 760px) {
-  .masthead .shell { height: 72px; }
+  .masthead .shell { min-height: 72px; }
   .brand { font-size: 30px; gap: 10px; }
   .brand svg { width: 35px; }
   .sync button { width: auto; padding-inline: 15px; }
