@@ -8,7 +8,7 @@ const mono = JetBrains_Mono({ variable: "--mono", subsets: ["latin"] });
 const body = Space_Grotesk({ variable: "--body", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.SITE_URL ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL ? "https://" + process.env.VERCEL_PROJECT_PRODUCTION_URL : undefined) ?? `http://localhost:${process.env.PORT ?? 3000}`),
+  metadataBase: new URL(process.env.SITE_URL ?? (process.env.VERCEL ? "https://ta-on.vercel.app" : undefined) ?? `http://localhost:${process.env.PORT ?? 3000}`),
   applicationName: "Tá On?",
   title: { default: "Tá On? — Status dos servidores de VALORANT", template: "%s | Tá On?" },
   description:
